@@ -16,7 +16,9 @@
   "dependencies": {
     "@actions/core": "2.0.3",
     "@actions/exec": "2.0.0",
-    "@actions/tool-cache": "3.0.1"
+    "@actions/http-client": "3.0.2",
+    "@actions/tool-cache": "3.0.1",
+    "semver": "7.7.4"
   },
   "devDependencies": {
     "@vercel/ncc": "0.36.1",
