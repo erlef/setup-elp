@@ -26,10 +26,28 @@ jobs:
 ```
 
 The action installs the ELP build for the Erlang/OTP version found on the `PATH` (`erl`, e.g.
-installed with [`setup-beam`](https://github.com/erlef/setup-beam)), so install Erlang/OTP first,
-with a `<major>.<minor>` version ELP ships builds for: see the assets of the
-[ELP releases](https://github.com/WhatsApp/erlang-language-platform/releases). Afterwards, `elp` is
-on the `PATH` for the rest of the job.
+installed with [`setup-beam`](https://github.com/erlef/setup-beam)), so install Erlang/OTP first.
+Each [ELP release](https://github.com/WhatsApp/erlang-language-platform/releases) ships one build
+per Erlang/OTP major version, for a given minor (e.g. 28.5): see its assets. By default, the action
+installs the build for the exact `<major>.<minor>` version on the runner, and fails if the release
+has none. Pass `otp-version` to match on a major version instead, e.g. with the same value as
+`setup-beam` in a job matrix:
+
+```yaml
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ matrix.otp }} # e.g. '29'
+      - uses: erlef/setup-elp@v1
+        with:
+          otp-version: ${{ matrix.otp }}
+```
+
+`otp-version` takes the same values as `setup-beam`'s with its default, loose, `version-type`, and
+the release's build for e.g. 29.1 stands for any 29.1.x version: the action installs the newest
+build that matches. With `'29'` (or `'29.x'`), it installs the release's build for any 29.x version,
+so the job keeps working when a new Erlang/OTP 29 minor version is out before ELP ships a build for
+it. With `'29.1'` or `'29.1.3'`, it only installs the build for 29.1. Afterwards, `elp` is on the
+`PATH` for the rest of the job.
 
 See [action.yml](action.yml) for the action's specification.
 
@@ -37,10 +55,12 @@ See [action.yml](action.yml) for the action's specification.
 
 The action supports the following inputs:
 
-| `with`        | Purpose
-|-              |-
-| `elp-version` | ELP version to use: a release tag (e.g. `2026-10-05`) or `latest` (default)
-| `elp-tarball` | Path or URL of an ELP `.tar.gz` to use instead of a release (unreleased builds)
+| `with`         | Purpose
+|-               |-
+| `elp-version`  | ELP version to use: a release tag (e.g. `2026-10-05`) or `latest` (default)
+| `elp-tarball`  | Path or URL of an ELP `.tar.gz` to use instead of a release (unreleased builds)
+| `otp-version`  | Erlang/OTP version to match the release's builds against (default: the runner's)
+| `github-token` | Token to read the release's assets with the GitHub API (default: `github.token`)
 
 #### Annotations
 

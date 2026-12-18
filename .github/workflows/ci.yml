@@ -43,19 +43,21 @@ jobs:
       - run: npm run test
 
   action:
-    name: Action CI (${{ matrix.os }})
+    name: Action CI (${{ matrix.os }}, OTP ${{ matrix.otp-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
+        # 28.5: an exact match (otp-28.5 assets); 29: whatever 29.x setup-beam installs (29.2 at
+        # the time of writing, which ELP 2026-11-19 has no build for), the otp-29.1 build
+        otp-version: ['28.5', '29']
     steps:
       - uses: actions/checkout@v7
 
       - uses: erlef/setup-beam@v1
         with:
-          # An Erlang/OTP version ELP ships builds for (otp-<major>.<minor> assets)
-          otp-version: '28.5'
+          otp-version: ${{ matrix.otp-version }}
 
       - name: Use erlef/setup-elp
         id: setup-elp
@@ -64,19 +66,20 @@ jobs:
           # Pinned, so that a new ELP release (e.g. one dropping this Erlang/OTP version) cannot
           # break CI on its own
           elp-version: '2026-11-19'
+          otp-version: ${{ matrix.otp-version }}
 
       - run: elp version
 
       # A release asset stands in for an unreleased build; a version other than the ones above shows
       # that the tarball replaced them
       - name: Use erlef/setup-elp with an ELP tarball
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.otp-version == '28.5'
         uses: ./
         with:
           elp-tarball: "https://github.com/WhatsApp/erlang-language-platform/releases/download/\
             2026-11-16/elp-linux-x86_64-unknown-linux-gnu-otp-28.5.tar.gz"
 
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && matrix.otp-version == '28.5'
         run: elp version | grep -F 'build-2026-11-16'
 
   # The required status check: a single, stable name, whatever the matrix above contains

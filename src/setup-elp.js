@@ -1,8 +1,10 @@
 const core = require('@actions/core')
 const exec = require('@actions/exec')
+const httpClient = require('@actions/http-client')
 const toolCache = require('@actions/tool-cache')
 const fs = require('node:fs/promises')
 const path = require('path')
+const semver = require('semver')
 
 async function main() {
   prepareLocal()
@@ -21,23 +23,100 @@ main().catch((error) => {
 })
 
 async function installElp(elpVersion) {
-  // We to this because tool-cache only likes semver
-  const elpVersionForCache = semverFromELPVersion(elpVersion)
+  const otp = otpVersionRange(getInput('otp-version', false) || (await otpMajorMinor()))
+  const release = await elpRelease(elpVersion)
+  const build = elpBuild(release, otp)
 
-  const toolName = 'elp'
+  // We to this because tool-cache only likes semver
+  const elpVersionForCache = semverFromELPVersion(release.tag)
+
+  // One cache entry per Erlang/OTP build of a release
+  const toolName = `elp-otp-${build.otp}`
   let cachePath = toolCache.find(toolName, elpVersionForCache)
 
   if (cachePath === '') {
-    core.debug(`ELP ${elpVersion} (cache version: '${elpVersionForCache}') is not cached as a tool`)
-    const elpTarGzUrl = await elpTarGz(elpVersion)
-    const file = await toolCache.downloadTool(elpTarGzUrl)
+    core.debug(
+      `ELP ${release.tag} (cache version: '${elpVersionForCache}') is not cached as a tool`,
+    )
+    core.debug(`ELP download URL is '${build.url}'`)
+    const file = await toolCache.downloadTool(build.url)
     const targetDir = await toolCache.extractTar(file)
     cachePath = await toolCache.cacheDir(targetDir, toolName, elpVersionForCache)
   } else {
-    core.debug(`ELP ${elpVersion} (cache version: '${elpVersionForCache}') is cached as a tool`)
+    core.debug(`ELP ${release.tag} (cache version: '${elpVersionForCache}') is cached as a tool`)
   }
 
   await addToPath(cachePath)
+}
+
+// The release's tag (`latest` resolved) and its assets
+async function elpRelease(elpVersion) {
+  const repo = 'https://api.github.com/repos/WhatsApp/erlang-language-platform'
+  const release = elpVersion === 'latest' ? 'latest' : `tags/${encodeURIComponent(elpVersion)}`
+  const url = `${repo}/releases/${release}`
+  const headers = { accept: 'application/vnd.github+json' }
+  const token = getInput('github-token', false)
+  if (token) {
+    headers.authorization = `Bearer ${token}`
+  }
+  core.debug(`ELP release URL is '${url}'`)
+  const client = new httpClient.HttpClient('setup-elp')
+  let response
+  try {
+    response = await client.getJson(url, headers)
+  } catch (error) {
+    throw new Error(`Could not get ELP release '${elpVersion}' (${url}): ${error.message}`)
+  }
+  if (response.result === null) {
+    throw new Error(`ELP release '${elpVersion}' not found (${url})`)
+  }
+  return {
+    tag: response.result.tag_name,
+    assets: response.result.assets.map((asset) => ({
+      name: asset.name,
+      url: asset.browser_download_url,
+    })),
+  }
+}
+
+// The Erlang/OTP version to pick the ELP build for, as a semver range, like `setup-beam`'s loose
+// versions: e.g. `29` (any 29.x), `29.1`, `29.1.3`, `29.x`, `>27` or `latest`
+function otpVersionRange(version) {
+  const spec = version.replace(/^OTP-/, '').replace(/^(\d+\.\d+\.\d+)(?:\.\d+)+$/, '$1')
+  const range = spec === 'latest' ? '*' : semver.validRange(spec, { loose: true })
+  if (range === null) {
+    throw new Error(`Unsupported Erlang/OTP version '${version}'`)
+  }
+  core.debug(`Erlang/OTP version '${version}' is range '${range}'`)
+  return { version, range }
+}
+
+// The release's newest build matching the Erlang/OTP version range. A build for <major>.<minor>
+// matches any <major>.<minor>.<patch>
+function elpBuild(release, otp) {
+  const prefix = elpTarGzPrefix()
+  const builds = release.assets.flatMap((asset) => {
+    const match = asset.name.startsWith(prefix)
+      ? asset.name.slice(prefix.length).match(/^(\d+)\.(\d+)\.tar\.gz$/)
+      : null
+    return match
+      ? [{ ...asset, otp: `${match[1]}.${match[2]}`, major: match[1], minor: match[2] }]
+      : []
+  })
+  const build = builds
+    .filter((build) => semver.intersects(`${build.otp}.x`, otp.range))
+    .sort((a, b) => Number(b.major) - Number(a.major) || Number(b.minor) - Number(a.minor))[0]
+
+  if (!build) {
+    const available = builds.map((build) => build.otp).join(', ') || 'none'
+    throw new Error(
+      `ELP ${release.tag} has no build for Erlang/OTP ${otp.version} ` +
+        `(${prefix}*.tar.gz). Erlang/OTP versions with a build: ${available}`,
+    )
+  }
+  core.info(`Using the ELP ${release.tag} build for Erlang/OTP ${build.otp}`)
+  core.debug(`ELP .tar.gz is '${build.name}'`)
+  return build
 }
 
 // An ELP build that is not a release (e.g. built from a pull request), as a .tar.gz with the
@@ -150,24 +229,12 @@ async function otpMajorMinor() {
   return otpMajorMinor
 }
 
-async function elpTarGzFile() {
+// The release assets' name, up to the Erlang/OTP <major>.<minor>
+function elpTarGzPrefix() {
   const platform = platformToELPPlatform()
   const arch = archToELPArch()
   const suffix = elpPlatformSuffix()
-  const otp = await otpMajorMinor()
-  const elpTarGzFile = `elp-${platform}-${arch}-${suffix}-otp-${otp}.tar.gz`
-  core.debug(`ELP .tar.gz is '${elpTarGzFile}'`)
-  return elpTarGzFile
-}
-
-async function elpTarGz(elpVersion) {
-  const elpTarGzFile0 = await elpTarGzFile()
-  const repo = 'https://github.com/WhatsApp/erlang-language-platform'
-  // GitHub serves the latest release's assets under releases/latest/download/
-  const release = elpVersion === 'latest' ? 'latest/download' : `download/${elpVersion}`
-  const elpTarGz = `${repo}/releases/${release}/${elpTarGzFile0}`
-  core.debug(`ELP download URL is '${elpTarGz}'`)
-  return elpTarGz
+  return `elp-${platform}-${arch}-${suffix}-otp-`
 }
 
 async function exec_(cmd, args) {

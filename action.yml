@@ -13,6 +13,21 @@ inputs:
       Path or URL of an ELP .tar.gz to install instead of a release (e.g. a build of an
       unreleased change); takes precedence over elp-version
     required: false
+  otp-version:
+    description: >-
+      Erlang/OTP version to pick the ELP build for, matched like setup-beam's loose versions
+      (e.g. 29, 29.1, 29.1.3, 29.x, >27 or latest), where the release's build for 29.1 stands for
+      any 29.1.x; the newest matching build wins. Defaults to the <major>.<minor> version of the
+      Erlang/OTP on the PATH
+    required: false
+  github-token:
+    description: >-
+      Token to read the ELP release's assets with the GitHub API (avoids the API's rate limit for
+      unauthenticated requests); the action only reads public data with it. Defaults to the
+      workflow's token on github.com, and to none on GitHub Enterprise Server, whose tokens are
+      not valid for github.com
+    required: false
+    default: ${{ github.server_url == 'https://github.com' && github.token || '' }}
 runs:
   using: node24
   main: dist/index.js
